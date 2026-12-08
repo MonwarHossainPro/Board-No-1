@@ -53,16 +53,21 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.local.ErrorNoteEntity
+import com.example.data.local.SubjectEntity
 import com.example.data.local.TimerSessionEntity
+import com.example.data.model.ErrorCategory
 import com.example.data.model.TimerPreset
 import com.example.domain.SimpleDate
 import com.example.domain.toBengali
 import com.example.domain.toBengaliDigits
 import com.example.ui.components.InfoPill
+import com.example.ui.components.QuickDifficultNoteCard
 import com.example.ui.components.animatedAccentBorder
 import com.example.ui.motion.AppMotion
 import com.example.ui.motion.BreathingTimerHalo
 import com.example.ui.motion.StaggeredEntrance
+import com.example.ui.motion.StudyIconMapper
 import com.example.ui.motion.bouncyClickable
 import com.example.ui.viewmodel.TimerUiState
 
@@ -71,11 +76,15 @@ import com.example.ui.viewmodel.TimerUiState
 fun TimerModule(
     timerState: TimerUiState,
     sessions: List<TimerSessionEntity>,
+    subjects: List<SubjectEntity>,
+    recentNotes: List<ErrorNoteEntity>,
     onSelectPreset: (TimerPreset) -> Unit,
     onStart: () -> Unit,
     onPause: () -> Unit,
     onReset: () -> Unit,
     onNextMicroGoal: () -> Unit,
+    onAddQuickNote: (String, String, String, ErrorCategory, String, String) -> Unit,
+    onOpenNotesTab: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val mins = timerState.remainingSeconds / 60
@@ -283,10 +292,17 @@ fun TimerModule(
                                 .heightIn(min = 44.dp)
                                 .testTag("timer_preset_${preset.id}")
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp)
                             ) {
+                                Icon(
+                                    imageVector = StudyIconMapper.timerPresetIcon(preset),
+                                    contentDescription = null,
+                                    tint = fg,
+                                    modifier = Modifier.size(16.dp)
+                                )
                                 Text(
                                     text = preset.labelBn,
                                     style = MaterialTheme.typography.labelLarge,
@@ -296,6 +312,21 @@ fun TimerModule(
                         }
                     }
                 }
+            }
+        }
+
+        // 2b. Mid-Session Quick Note Capture (jot down tricky topics without stopping the timer)
+        item(key = "timer_quick_note") {
+            StaggeredEntrance(index = 2) {
+                QuickDifficultNoteCard(
+                    subjects = subjects,
+                    recentNotes = recentNotes,
+                    defaultToQuran = timerState.activePreset == TimerPreset.QURAN_DAUR,
+                    initiallyExpanded = false,
+                    tagPrefix = "timer_note",
+                    onSaveNote = onAddQuickNote,
+                    onOpenAllNotes = onOpenNotesTab
+                )
             }
         }
 

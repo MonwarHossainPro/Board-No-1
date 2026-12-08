@@ -20,6 +20,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -110,6 +111,8 @@ fun Modifier.bouncyClickable(
         label = "bouncy_scale"
     )
 
+    val indication = LocalIndication.current
+
     this
         .graphicsLayer {
             scaleX = scale
@@ -117,7 +120,7 @@ fun Modifier.bouncyClickable(
         }
         .clickable(
             interactionSource = interactionSource,
-            indication = null,
+            indication = indication,
             enabled = enabled
         ) {
             if (haptic) {

@@ -259,5 +259,8 @@ class TrackerRepository(private val db: AppDatabase) {
     companion object {
         const val PREF_DARK_THEME = "dark_theme"
         const val PREF_SELECTED_DATE = "selected_date_iso"
+        const val PREF_SRS_NOTIF_ENABLED = "srs_notif_enabled"
+        const val PREF_SRS_NOTIF_HOUR = "srs_notif_hour"
+        const val PREF_SRS_NOTIF_MINUTE = "srs_notif_minute"
     }
 }

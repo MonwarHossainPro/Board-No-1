@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -7,6 +8,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -79,9 +81,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.model.AppTab
 import com.example.domain.toBengaliDigits
+import com.example.notifications.SrsNotificationEngine
 import com.example.ui.motion.AppMotion
 import com.example.ui.motion.bouncyClickable
 import com.example.ui.screens.DashboardModule
@@ -96,11 +98,14 @@ import com.example.ui.viewmodel.TrackerUiState
 import com.example.ui.viewmodel.TrackerViewModel
 
 class MainActivity : ComponentActivity() {
+
+    private val viewModel: TrackerViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleNotificationIntent(intent)
         setContent {
-            val viewModel: TrackerViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val timerState by viewModel.timerState.collectAsStateWithLifecycle()
             val activeTab by viewModel.activeTab.collectAsStateWithLifecycle()
@@ -127,6 +132,19 @@ class MainActivity : ComponentActivity() {
                     activeTab = activeTab
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    private fun handleNotificationIntent(intent: Intent?) {
+        if (intent?.getStringExtra(SrsNotificationEngine.EXTRA_OPEN_TAB) == "quran_srs") {
+            viewModel.selectTab(AppTab.QURAN_SRS)
+            intent.removeExtra(SrsNotificationEngine.EXTRA_OPEN_TAB)
         }
     }
 }
@@ -489,15 +507,13 @@ private fun AnimatedTabHost(
         when (tab) {
             AppTab.TODAY -> DashboardModule(
                 uiState = uiState,
-                timerState = timerState,
                 onSelectDate = viewModel::selectDate,
-                onShiftDate = viewModel::shiftDate,
                 onSelectDayMode = viewModel::setDayMode,
                 onToggleRoutineBlock = viewModel::toggleRoutineBlock,
                 onCompleteDueAlert = viewModel::completeDueAlert,
                 onLaunchTenMinRestart = viewModel::launchTenMinuteRestart,
-                onNextMicroGoal = viewModel::nextMicroGoal,
                 onLaunchGamingTimer = viewModel::launchGamingTimer,
+                onAddQuickNote = viewModel::addErrorNote,
                 onNavigateTab = viewModel::selectTab
             )
 
@@ -521,17 +537,27 @@ private fun AnimatedTabHost(
                 onUpdateParaNote = viewModel::updateParaNote,
                 onAddKitabSrs = viewModel::addKitabSrsItem,
                 onToggleKitabSrs = viewModel::toggleKitabSrs,
-                onDeleteKitabSrs = viewModel::deleteKitabSrs
+                onDeleteKitabSrs = viewModel::deleteKitabSrs,
+                onSetSrsNotificationsEnabled = viewModel::setSrsNotificationsEnabled,
+                onSetSrsReminderTime = viewModel::setSrsReminderTime,
+                onTriggerNotificationNow = viewModel::triggerDueSrsNotificationNow,
+                onAddQuickNote = viewModel::addErrorNote,
+                onNavigateToNotes = { viewModel.selectTab(AppTab.ERROR_VAULT) },
+                onNotify = viewModel::notifyMessage
             )
 
             AppTab.TIMER -> TimerModule(
                 timerState = timerState,
                 sessions = uiState.timerSessions,
+                subjects = uiState.subjects,
+                recentNotes = uiState.errorNotes,
                 onSelectPreset = { viewModel.selectTimerPreset(it, autoStart = false) },
                 onStart = viewModel::startTimer,
                 onPause = viewModel::pauseTimer,
                 onReset = viewModel::resetTimer,
-                onNextMicroGoal = viewModel::nextMicroGoal
+                onNextMicroGoal = viewModel::nextMicroGoal,
+                onAddQuickNote = viewModel::addErrorNote,
+                onOpenNotesTab = { viewModel.selectTab(AppTab.ERROR_VAULT) }
             )
 
             AppTab.ERROR_VAULT -> ErrorNotebookModule(

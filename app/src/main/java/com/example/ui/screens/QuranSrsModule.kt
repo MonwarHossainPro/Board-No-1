@@ -13,7 +13,10 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -32,18 +35,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Mosque
 import androidx.compose.material.icons.outlined.Flag
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,7 +49,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -61,25 +58,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.local.KitabSrsEntity
 import com.example.data.local.QuranParaEntity
-import com.example.data.local.SubjectEntity
+import com.example.data.model.ErrorCategory
 import com.example.data.model.SrsInterval
 import com.example.domain.SimpleDate
 import com.example.domain.toBengali
-import com.example.ui.components.InfoPill
+import com.example.ui.components.QuickDifficultNoteCard
 import com.example.ui.components.SprintAndKhatamProgressCard
-import com.example.ui.components.SprintDatePickerDialog
+import com.example.ui.components.SrsNotificationControlCard
 import com.example.ui.motion.AnimatedCheckCircle
-import com.example.ui.motion.AnimatedCounterText
 import com.example.ui.motion.AppMotion
 import com.example.ui.motion.SlidingSegmentedPill
-import com.example.ui.motion.SmoothProgressBar
 import com.example.ui.motion.bouncyClickable
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.viewmodel.TrackerUiState
@@ -102,11 +102,31 @@ fun QuranSrsModule(
     onAddKitabSrs: (String, String, String) -> Unit,
     onToggleKitabSrs: (KitabSrsEntity, SrsInterval) -> Unit,
     onDeleteKitabSrs: (Long) -> Unit,
+    onSetSrsNotificationsEnabled: (Boolean) -> Unit,
+    onSetSrsReminderTime: (Int, Int) -> Unit,
+    onTriggerNotificationNow: () -> Unit,
+    onAddQuickNote: (String, String, String, ErrorCategory, String, String) -> Unit,
+    onNavigateToNotes: () -> Unit,
+    onNotify: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedSubTab by remember { mutableIntStateOf(0) }
 
     Column(modifier = modifier.fillMaxSize()) {
+        SrsNotificationControlCard(
+            enabled = uiState.srsNotificationsEnabled,
+            reminderHour = uiState.srsReminderHour,
+            reminderMinute = uiState.srsReminderMinute,
+            upcomingDatesCount = uiState.upcomingSrsDatesCount,
+            nextDueDateBn = uiState.nextSrsDateBn,
+            todayDueCount = uiState.dueSrsAlerts.size,
+            onSetEnabled = onSetSrsNotificationsEnabled,
+            onSelectTime = onSetSrsReminderTime,
+            onTriggerNow = onTriggerNotificationNow,
+            onNotify = onNotify,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)
+        )
+
         SlidingSegmentedPill(
             items = listOf("কুরআন (৩০ পারা)", "কিতাব ১-৩-৭-২১"),
             selectedIndex = selectedSubTab,
@@ -134,7 +154,9 @@ fun QuranSrsModule(
                     onToggleParaInitial = onToggleParaInitial,
                     onToggleParaSrs = onToggleParaSrs,
                     onToggleWeakPara = onToggleWeakPara,
-                    onUpdateParaNote = onUpdateParaNote
+                    onUpdateParaNote = onUpdateParaNote,
+                    onAddQuickNote = onAddQuickNote,
+                    onNavigateToNotes = onNavigateToNotes
                 )
             } else {
                 MotionKitabSrsSubTab(
@@ -155,7 +177,9 @@ private fun MotionQuranDaurSubTab(
     onToggleParaInitial: (QuranParaEntity) -> Unit,
     onToggleParaSrs: (QuranParaEntity, SrsInterval) -> Unit,
     onToggleWeakPara: (QuranParaEntity) -> Unit,
-    onUpdateParaNote: (QuranParaEntity, String) -> Unit
+    onUpdateParaNote: (QuranParaEntity, String) -> Unit,
+    onAddQuickNote: (String, String, String, ErrorCategory, String, String) -> Unit,
+    onNavigateToNotes: () -> Unit
 ) {
     var filter by remember { mutableStateOf(ParaFilter.ALL) }
     val doneCount = uiState.quranParas.count { it.initialCompleted }
@@ -175,6 +199,68 @@ private fun MotionQuranDaurSubTab(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        item(key = "quran_editorial_banner") {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(112.dp)
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_quran_banner_1796706005154),
+                        contentDescription = "কুরআন দোর",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color(0x220F2E23), Color(0xCC0F2E23))
+                                )
+                            )
+                    )
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "রমজান প্রস্তুতি • ১.৫ খতম দোর",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "প্রতিদিন ১ পারা + ১-৩-৭-২১ রিভিশন",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.85f)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color.White.copy(alpha = 0.2f)
+                        ) {
+                            Text(
+                                text = "${doneCount.toBengali()}/৩০ পারা",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF86EFAC),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         item(key = "khatam_progress") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SprintAndKhatamProgressCard(
@@ -195,6 +281,18 @@ private fun MotionQuranDaurSubTab(
                     Text("অটো শিডিউল (৮ ডিসে. – ৬ জানু.)")
                 }
             }
+        }
+
+        item(key = "quran_quick_note") {
+            QuickDifficultNoteCard(
+                subjects = uiState.subjects,
+                recentNotes = uiState.errorNotes.filter { it.targetType == "QURAN_PARA" },
+                defaultToQuran = true,
+                initiallyExpanded = false,
+                tagPrefix = "quran_note",
+                onSaveNote = onAddQuickNote,
+                onOpenAllNotes = onNavigateToNotes
+            )
         }
 
         item(key = "salah_reminder") {
@@ -258,7 +356,8 @@ private fun MotionQuranDaurSubTab(
                     onToggleInitial = { onToggleParaInitial(para) },
                     onToggleSrs = { interval -> onToggleParaSrs(para, interval) },
                     onToggleWeak = { onToggleWeakPara(para) },
-                    onSaveNote = { note -> onUpdateParaNote(para, note) }
+                    onSaveNote = { note -> onUpdateParaNote(para, note) },
+                    modifier = Modifier.animateItem()
                 )
             }
         }
@@ -275,7 +374,8 @@ private fun MotionQuranParaCard(
     onToggleInitial: () -> Unit,
     onToggleSrs: (SrsInterval) -> Unit,
     onToggleWeak: () -> Unit,
-    onSaveNote: (String) -> Unit
+    onSaveNote: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val semantic = LocalSemanticColors.current
     val baseDate = remember(para.initialDateIso) { para.initialDateIso?.let { SimpleDate.parseIso(it) } }
@@ -302,7 +402,7 @@ private fun MotionQuranParaCard(
             color = if (para.isWeakPara) semantic.redText.copy(alpha = 0.45f)
             else MaterialTheme.colorScheme.outlineVariant
         ),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .animateContentSize(animationSpec = AppMotion.snappySpring())
             .testTag("quran_para_card_${para.paraNumber}")
@@ -432,7 +532,7 @@ private fun MotionQuranParaCard(
 }
 
 @Composable
-private fun MotionSrsChip(
+internal fun MotionSrsChip(
     interval: SrsInterval,
     done: Boolean,
     dueDate: SimpleDate?,
@@ -485,218 +585,4 @@ private fun MotionSrsChip(
             )
         }
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun MotionKitabSrsSubTab(
-    uiState: TrackerUiState,
-    onAddKitabSrs: (String, String, String) -> Unit,
-    onToggleKitabSrs: (KitabSrsEntity, SrsInterval) -> Unit,
-    onDeleteKitabSrs: (Long) -> Unit
-) {
-    var selectedSubjectFilter by remember { mutableStateOf<String?>(null) }
-    var showAddDialog by remember { mutableStateOf(false) }
-
-    val subjectNameMap = remember(uiState.subjects) {
-        uiState.subjects.associate { it.id to it.nameBn }
-    }
-    val filtered = remember(uiState.kitabSrsItems, selectedSubjectFilter) {
-        if (selectedSubjectFilter == null) uiState.kitabSrsItems
-        else uiState.kitabSrsItems.filter { it.subjectId == selectedSubjectFilter }
-    }
-
-    if (showAddDialog) {
-        AddKitabSrsDialog(
-            subjects = uiState.subjects,
-            defaultDate = uiState.selectedDate,
-            onAdd = { subjectId, topic, dateIso ->
-                onAddKitabSrs(subjectId, topic, dateIso)
-                showAddDialog = false
-            },
-            onDismiss = { showAddDialog = false }
-        )
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        item(key = "add_kitab_srs_cta") {
-            Button(
-                onClick = { showAddDialog = true },
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("add_kitab_srs_button")
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("টপিক যোগ করো")
-            }
-        }
-
-        item(key = "kitab_srs_filters") {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
-                    FilterChip(
-                        selected = selectedSubjectFilter == null,
-                        onClick = { selectedSubjectFilter = null },
-                        label = { Text("সব (${uiState.kitabSrsItems.size.toBengali()})") }
-                    )
-                }
-                items(uiState.subjects, key = { it.id }) { subject ->
-                    FilterChip(
-                        selected = selectedSubjectFilter == subject.id,
-                        onClick = { selectedSubjectFilter = subject.id },
-                        label = { Text(subject.nameBn, maxLines = 1) }
-                    )
-                }
-            }
-        }
-
-        if (filtered.isEmpty()) {
-            item(key = "empty_kitab_srs") {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "কোনো টপিক যোগ করা হয়নি।",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp)
-                    )
-                }
-            }
-        } else {
-            items(filtered, key = { it.id }) { item ->
-                val baseDate = SimpleDate.parseIso(item.completedDateIso)
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(13.dp),
-                        verticalArrangement = Arrangement.spacedBy(9.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                InfoPill(text = subjectNameMap[item.subjectId] ?: item.subjectId)
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = item.topicTitle,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            IconButton(onClick = { onDeleteKitabSrs(item.id) }) {
-                                Icon(
-                                    imageVector = Icons.Default.DeleteOutline,
-                                    contentDescription = "মুছো",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            MotionSrsChip(SrsInterval.DAY_1, item.rev1Done, baseDate?.plusDays(1), uiState.selectedDate) {
-                                onToggleKitabSrs(item, SrsInterval.DAY_1)
-                            }
-                            MotionSrsChip(SrsInterval.DAY_3, item.rev3Done, baseDate?.plusDays(3), uiState.selectedDate) {
-                                onToggleKitabSrs(item, SrsInterval.DAY_3)
-                            }
-                            MotionSrsChip(SrsInterval.DAY_7, item.rev7Done, baseDate?.plusDays(7), uiState.selectedDate) {
-                                onToggleKitabSrs(item, SrsInterval.DAY_7)
-                            }
-                            MotionSrsChip(SrsInterval.DAY_21, item.rev21Done, baseDate?.plusDays(21), uiState.selectedDate) {
-                                onToggleKitabSrs(item, SrsInterval.DAY_21)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        item { Spacer(Modifier.height(20.dp)) }
-    }
-}
-
-@Composable
-private fun AddKitabSrsDialog(
-    subjects: List<SubjectEntity>,
-    defaultDate: SimpleDate,
-    onAdd: (String, String, String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var selectedSubjectId by remember { mutableStateOf(subjects.firstOrNull()?.id ?: "") }
-    var topicTitle by remember { mutableStateOf("") }
-    var selectedDate by remember { mutableStateOf(defaultDate) }
-    var showDatePicker by remember { mutableStateOf(false) }
-
-    if (showDatePicker) {
-        SprintDatePickerDialog(
-            selectedDate = selectedDate,
-            onSelectDate = { selectedDate = it },
-            onDismiss = { showDatePicker = false }
-        )
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("টপিক যোগ করো") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(subjects, key = { it.id }) { subj ->
-                        FilterChip(
-                            selected = selectedSubjectId == subj.id,
-                            onClick = { selectedSubjectId = subj.id },
-                            label = { Text(subj.nameBn, maxLines = 1) }
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = topicTitle,
-                    onValueChange = { topicTitle = it },
-                    placeholder = { Text("অধ্যায় বা টপিকের নাম") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                FilledTonalButton(
-                    onClick = { showDatePicker = true },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(selectedDate.formatBengaliDayMonthYear())
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onAdd(selectedSubjectId, topicTitle, selectedDate.toIsoString()) },
-                enabled = topicTitle.isNotBlank() && selectedSubjectId.isNotBlank()
-            ) {
-                Text("সেভ")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("বাতিল") }
-        }
-    )
 }

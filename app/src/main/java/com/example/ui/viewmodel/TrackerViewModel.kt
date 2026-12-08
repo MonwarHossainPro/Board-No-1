@@ -27,6 +27,9 @@ import com.example.data.repository.TrackerRepository
 import com.example.data.seed.InitialDataSeeder
 import com.example.domain.SimpleDate
 import com.example.domain.SprintCalendarEngine
+import com.example.domain.toBengali
+import com.example.domain.toBengaliDigits
+import com.example.notifications.SrsNotificationEngine
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -76,7 +79,12 @@ data class TrackerUiState(
     val kitabSrsItems: List<KitabSrsEntity> = emptyList(),
     val dueSrsAlerts: List<DueSrsAlert> = emptyList(),
     val errorNotes: List<ErrorNoteEntity> = emptyList(),
-    val timerSessions: List<TimerSessionEntity> = emptyList()
+    val timerSessions: List<TimerSessionEntity> = emptyList(),
+    val srsNotificationsEnabled: Boolean = false,
+    val srsReminderHour: Int = 6,
+    val srsReminderMinute: Int = 0,
+    val upcomingSrsDatesCount: Int = 0,
+    val nextSrsDateBn: String? = null
 )
 
 class TrackerViewModel(application: Application) : AndroidViewModel(application) {
@@ -97,8 +105,10 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     private var timerJob: Job? = null
 
     init {
+        SrsNotificationEngine.ensureNotificationChannel(getApplication())
         viewModelScope.launch {
             repository.ensureSeeded()
+            SrsNotificationEngine.syncAlarmsFromDatabase(getApplication())
         }
     }
 
@@ -151,6 +161,15 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
             referenceDate = selectedDate
         )
 
+        val srsNotifEnabled = prefs[TrackerRepository.PREF_SRS_NOTIF_ENABLED] == "true"
+        val srsReminderHour = prefs[TrackerRepository.PREF_SRS_NOTIF_HOUR]?.toIntOrNull() ?: 6
+        val srsReminderMinute = prefs[TrackerRepository.PREF_SRS_NOTIF_MINUTE]?.toIntOrNull() ?: 0
+        val srsSummary = SrsNotificationEngine.summarizeSchedule(
+            paras = core.quranParas,
+            kitabItems = core.kitabSrs,
+            fromDate = selectedDate
+        )
+
         TrackerUiState(
             isReady = core.subjects.isNotEmpty(),
             isDarkTheme = darkTheme,
@@ -171,7 +190,12 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
             kitabSrsItems = core.kitabSrs,
             dueSrsAlerts = dueAlerts,
             errorNotes = core.errorNotes,
-            timerSessions = sessions
+            timerSessions = sessions,
+            srsNotificationsEnabled = srsNotifEnabled,
+            srsReminderHour = srsReminderHour,
+            srsReminderMinute = srsReminderMinute,
+            upcomingSrsDatesCount = srsSummary.upcomingDatesCount,
+            nextSrsDateBn = srsSummary.nextDueDate?.formatBengaliShort()
         )
     }.stateIn(
         scope = viewModelScope,
@@ -192,10 +216,6 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
             else -> date
         }
         _selectedDate.value = clamped
-    }
-
-    fun shiftDate(deltaDays: Long) {
-        selectDate(_selectedDate.value.plusDays(deltaDays))
     }
 
     fun toggleDarkTheme(enabled: Boolean) {
@@ -288,9 +308,14 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // --- Quran Daur & 1-3-7-21 ---
+    private suspend fun syncSrsAlarms() {
+        SrsNotificationEngine.syncAlarmsFromDatabase(getApplication())
+    }
+
     fun autoSchedule30Paras() {
         viewModelScope.launch {
             repository.autoSchedule30Paras()
+            syncSrsAlarms()
             _snackbarEvents.tryEmit("৩০ পারার অটো শিডিউল (৮ ডিসে. – ৬ জানু.) সেট হয়েছে!")
         }
     }
@@ -298,12 +323,14 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     fun toggleParaInitial(para: QuranParaEntity) {
         viewModelScope.launch {
             repository.toggleParaInitial(para, _selectedDate.value)
+            syncSrsAlarms()
         }
     }
 
     fun toggleParaSrs(para: QuranParaEntity, interval: SrsInterval) {
         viewModelScope.launch {
             repository.toggleParaSrs(para, interval)
+            syncSrsAlarms()
         }
     }
 
@@ -325,6 +352,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         if (topicTitle.isBlank()) return
         viewModelScope.launch {
             repository.addKitabSrsItem(subjectId, topicTitle, dateIso)
+            syncSrsAlarms()
             _snackbarEvents.tryEmit("কিতাব ১-৩-৭-২১ তালিকায় যোগ হয়েছে!")
         }
     }
@@ -332,12 +360,14 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     fun toggleKitabSrs(item: KitabSrsEntity, interval: SrsInterval) {
         viewModelScope.launch {
             repository.toggleKitabSrs(item, interval)
+            syncSrsAlarms()
         }
     }
 
     fun deleteKitabSrs(id: Long) {
         viewModelScope.launch {
             repository.deleteKitabSrs(id)
+            syncSrsAlarms()
         }
     }
 
@@ -347,8 +377,62 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                 is DueSrsAlert.QuranAlert -> repository.markParaSrsDone(alert.paraNumber, alert.interval)
                 is DueSrsAlert.KitabAlert -> repository.markKitabSrsDone(alert.itemId, alert.interval)
             }
+            syncSrsAlarms()
             _snackbarEvents.tryEmit("মাশাআল্লাহ! রিভিশন সম্পন্ন হয়েছে।")
         }
+    }
+
+    // --- 1-3-7-21 Notification Controls ---
+    fun setSrsNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setPref(TrackerRepository.PREF_SRS_NOTIF_ENABLED, enabled.toString())
+            if (enabled) {
+                syncSrsAlarms()
+                _snackbarEvents.tryEmit("১-৩-৭-২১ নোটিফিকেশন চালু হয়েছে।")
+            } else {
+                SrsNotificationEngine.cancelAllScheduledAlarms(getApplication())
+                _snackbarEvents.tryEmit("১-৩-৭-২১ নোটিফিকেশন বন্ধ করা হয়েছে।")
+            }
+        }
+    }
+
+    fun setSrsReminderTime(hour: Int, minute: Int) {
+        viewModelScope.launch {
+            repository.setPref(TrackerRepository.PREF_SRS_NOTIF_HOUR, hour.toString())
+            repository.setPref(TrackerRepository.PREF_SRS_NOTIF_MINUTE, minute.toString())
+            syncSrsAlarms()
+            _snackbarEvents.tryEmit("রিমাইন্ডার সময় ${formatBengaliClockTime(hour, minute)} সেট হয়েছে।")
+        }
+    }
+
+    fun triggerDueSrsNotificationNow() {
+        viewModelScope.launch {
+            val count = SrsNotificationEngine.postDueNotification(
+                context = getApplication(),
+                referenceDate = _selectedDate.value,
+                notifyEvenIfEmpty = true
+            )
+            when {
+                count < 0 -> _snackbarEvents.tryEmit("নোটিফিকেশন পাঠাতে অনুমতি প্রয়োজন।")
+                count == 0 -> _snackbarEvents.tryEmit("টেস্ট নোটিফিকেশন পাঠানো হয়েছে (আজ কোনো ডিউ নেই)।")
+                else -> _snackbarEvents.tryEmit("${count.toBengali()}টি ডিউ রিভিশনের নোটিফিকেশন পাঠানো হয়েছে!")
+            }
+        }
+    }
+
+    private fun formatBengaliClockTime(hour: Int, minute: Int): String {
+        val period = when {
+            hour < 12 -> "সকাল"
+            hour < 17 -> "বিকেল"
+            else -> "রাত"
+        }
+        val h12 = when {
+            hour == 0 -> 12
+            hour > 12 -> hour - 12
+            else -> hour
+        }
+        val mStr = minute.toString().padStart(2, '0').toBengaliDigits()
+        return "$period ${h12.toBengali()}:$mStr"
     }
 
     // --- Error Notebook & Mutashabihat Vault ---
@@ -497,6 +581,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val result = repository.backupService.importFromJson(rawJson)
             if (result.isSuccess) {
+                syncSrsAlarms()
                 _snackbarEvents.tryEmit("ব্যাকআপ সফলভাবে রিস্টোর হয়েছে!")
             } else {
                 _snackbarEvents.tryEmit("ইমপোর্ট ব্যর্থ: সঠিক JSON ব্যাকআপ ফাইল দিন।")
@@ -507,6 +592,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     fun resetAllData() {
         viewModelScope.launch {
             repository.resetAllData()
+            SrsNotificationEngine.cancelAllScheduledAlarms(getApplication())
             _selectedDate.value = SprintCalendarEngine.defaultSelectedSprintDate()
             _snackbarEvents.tryEmit("সব ডেটা রিসেট হয়ে নতুনভাবে সেট হয়েছে।")
         }
